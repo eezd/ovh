@@ -15,7 +15,7 @@
 
 - 用户以现有本地代码为起点，不再拉取原上游。Forgejo 唯一 origin：`https://git.134333.xyz/eezd/ovh.git`，仓库已创建并读回确认公开；切换 origin 时保留了本地 HEAD/heads/tags/工作区，只清理原 origin 的过时远端跟踪引用。
 - 本地不添加 GitHub remote/helper；Forgejo 网页交付独立 `Manual GitHub sync (OVH)` 入口，不随发布自动运行。目标沿用原 origin 的 `eezd/ovh`、GHCR `ghcr.io/eezd/ovh`，预期公开、默认 main/dev 及可达 TAG；这些是待执行配置，真实目标设置、公开历史范围与权限须在同步前确认，不操作其他项目。
-- 本地分支 main，实施起点为 `025ac9629db0f50dae3133175fa8b6107564ecb3`。用户已授权提交/推送、发布 Secret 和真实发布；`a92bcf95`（完整实现）、`758dfffa`（路由生成顺序）和 `94c1de4e`（Go 格式末尾空行）已推送。`RELEASE_TOKEN` 已创建并读回名称，未配置 `MIRROR_TOKEN`。任务 #1/API47、#2/API49、#3/API50 均在候选检查失败并精确清理成功；第三次失败为原有容器检测测试假设运行在裸机，当前用标准库 fs.FS 隔离文件系统测试依赖，保留所有容器检测/自更新安全语义并补 32 个场景。待新提交完成真实发布；不包含业务部署或共享 Runner 修改。
+- 本地 main 以 `025ac9629db0f50dae3133175fa8b6107564ecb3` 为实施起点；用户已授权提交/推送、发布 Secret 和真实发布。`a92bcf95` 实现交付，`758dfffa` 修路由生成顺序，`94c1de4e` 修 Go 末尾空行，`559ff473c5be6ac05ec9ffba1325b5ca9ec184a8` 修容器测试的宿主依赖。首版 `20261122-559ff473` 已由网页任务 #4 / API run 51 成功发布并独立验收；前三次候选失败已定位修复，没有跳过检查。`RELEASE_TOKEN` 已设置；`MIRROR_TOKEN` 未配置，GitHub/GHCR 未写入。没有部署、迁移或修改共享 Runner。
 - 正式版本使用所选提交 committer UTC 日期与 SHA 前 8 位：`YYYYMMDD-xxxxxxxx`，不是实际点击发布时间。根 `VERSION` 为遗留文件，不再参与新发布；本地构建默认 `dev`。
 
 ## 当前本地实现
@@ -36,17 +36,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s /root/.pi/agent/skills/git-init/tests -q`：70 项模板测试通过（本轮重跑当前 Skill）；不是项目真实发布证据。
 - `sh -n scripts/ci-check.sh`、Python AST、实际 YAML 手动触发/输入检查、新文件空白检查、`git diff --check` 通过；五个改动 Go 文件已 gofmt，复查无格式输出。无参考项目品牌/模板占位残留。
 - 临时复制实际 version.go 的纯标准库比较函数及 version_test.go，关闭网络/模块后 `go test -race -v <临时 version.go> <临时 version_test.go>`：11 子用例通过；这不是完整 handlers/updater 集成验证。
-- 完整 `go test -race -short ./...` 在清空业务环境、临时 HOME/数据目录、`GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local` 下尝试失败：本机依赖缓存缺 Gin、go-ovh、sqlx 等，错误 `module lookup disabled by GOPROXY=off`。未下载依赖，不宣称后端全测通过。
+- 历史本机离线全测因缺 Gin、go-ovh、sqlx 等缓存失败，报 `module lookup disabled by GOPROXY=off`，当时未下载依赖；随后已由隔离 Actions 候选补齐依赖并通过下列全套检查，不把 Actions 结果冒充本机通过。
 - 发布前 Forgejo 17.0.2 只读 API 确认仓库公开、为空、Actions 开启且账户有 push 权限；当时分支/Secret/runs 均空。正确 `/user/actions/runners` 返回一个 `docker` 标签 idle Runner，仓库级和实例级列表为空。随后已按授权推送并设置发布 Secret，没有注册或修改 Runner。
 - 真实 Actions #1（run 47）：94 项控制器回归和前端 49 项测试通过，类型检查在路由生成前运行，报 `Cannot find module './routeTree.gen'`。#2（run 49）通过 95 项控制器回归、前端 49 测试、构建及独立类型检查；Go 格式门禁发现 `server/internal/handlers/server_control_bootstate.go` 末尾多空行，最小修复仅删空行。#3（run 50）进一步通过 go vet，race 测试仅 updater 原有 `TestInContainerEnvFlag` 失败：把 Docker 自身文件标记当成裸机误判，其他所有包 race 测试通过；三次任务清理均成功。
 - 新容器检测回归：清空业务环境、临时 HOME/TMP、关闭模块网络后 `go test -race -v server/internal/updater/container.go server/internal/updater/container_test.go` 通过；含 32 个文件系统/否定环境标记组合、正向环境标记和公开入口、更新提示契约。未跳过原检测规则，默认更新提示镜像也修为本库 Forgejo 镜像。
-- Go 全包 race 通过、无 CGO 全测、六平台编译、容器冒烟及真正发布均尚未完成；不得把部分检查或存在代码当作完整执行成功。
+- 正式 Actions #4 / API run 51（https://git.134333.xyz/eezd/ovh/actions/runs/4）成功：95 项控制器回归、前端 49 测试/构建/类型检查、全后端格式/vet、`go test -race -short ./...`、`CGO_ENABLED=0 go test -short ./...`、六平台 UI 交叉编译和 Linux amd64 只读/无网络容器健康及版本冒烟均通过，精确清理步骤成功。候选 Go 1.26.0 / Node 22；macOS、Windows、ARM64 仅编译或镜像组装，不声称原生运行。
+- 任务外独立只读验收：公开正式 Release id 35（https://git.134333.xyz/eezd/ovh/releases/tag/20261122-559ff473），17 附件含六归档、六裸二进制、两校验表、build.json、内部 packages.json 及最后上传的 release-complete.json。全部 12 载荷匿名下载 SHA-256/长度与清单一致；六归档内部二进制逐字节摘要等于对应裸附件、LICENSE 等于固定来源，ELF/PE/Mach-O 头确认目标 OS/架构。完成标记绑定精确 build.json 原字节 SHA-256 `69639f4249cff943a0c18274ab60c0b93f0f99ad2c6cd22ab0df2afa07e72343`，来源/control/分支头同为 `559ff473…`，API 与公开 Git 注解 TAG 均确认来源；Release latest 指向此版本。
+- Registry 独立认证及全新 HOME/空 authfile 匿名验收通过：顶层索引 `sha256:156bcf2e35f2c75a669a42f1ab777c4ae27f09ea2470351e0a093b5d5c65caa1`；amd64 子清单 `sha256:f9c6c01df15302aa1a1430b695420c70ac722a23f580de32018796903f2f2470`；arm64 子清单 `sha256:11233a390146a9029b98b85edd1ef14adebcb5409d5341e44a78bda626c5833d`。逐字节核对主版本、双子清单、两可读架构标签及 latest；标签精确为版本、版本-amd64、版本-arm64、latest，无摘要命名的额外版本。详细本地无凭据验收摘要在 `/tmp/ovh-release-559ff473-verification.json`，非唯一事实来源。
 
 ## 待办与风险
 
-1. 用户已授权本轮 commit/push、发布 Secret 和正式发布；将固定含本次实现的远端提交为发布来源，不能发布旧 HEAD。当前仅本地 main，不自动创建 dev 或合并历史。业务部署及共享 Runner 修改不在授权内。
-2. 已通过正确用户级 API 确认 `docker` 标签 Runner 存在且 idle；此前 `/users/eezd/actions/runners` 404 是路径不适用，不代表没有 Runner。实际 Linux amd64 调度、Docker/Buildx/ARM64 构建能力和任务工具网络仍需真实 Actions 验证，不自行改共享配置。
-3. GitHub 只读前置已确认 `eezd/ovh` 公开、默认 main、账户 eezd 有 push 权限，但 Actions 仍开启；GitHub/GHCR 同步暂缓，必须由用户关闭该库 Actions 或另行明确授权仅关闭该库后再执行。GHCR 目标包读取 404，不能据此区分未创建与权限问题。`RELEASE_TOKEN`、`MIRROR_TOKEN` Secret、两端 Git/API/Registry 实际写入及公开镜像匿名读取仍待真实任务验收；GHCR 首次私有时须用户网页公开后补缺，不自动修改可见性。
-4. 完整 Go/前端检查需具备依赖的隔离环境；真实运行只支持声明已验证范围。流程预定 Linux amd64 原生/容器冒烟，其他五平台仅交叉编译，不伪造跨平台运行结果。
+1. Forgejo 首版已完成，发布源为固定 `559ff473c5be6ac05ec9ffba1325b5ca9ec184a8`。仅有 main，不自动创建 dev、改历史或触发额外版本；后续记忆提交不会自动构建。业务部署及共享 Runner 修改仍不在授权内。
+2. 实际 Linux amd64 调度、Docker/Buildx、ARM64 镜像组装及构建工具网络已验证；未修改共享配置。正常完成与清理已实测，静态 `ovh-delivery` 的真实 A/B 排队、取消 A 后 B 自动恢复尚未专项实测，不能用回归测试或正常成功替代。
+3. GitHub 只读复核仍为 `eezd/ovh` 公开、main、eezd 有 push 权限，但 Actions 开启；必须由用户关闭本库 Actions 或另行明确授权仅关闭该库后再配置 `MIRROR_TOKEN`、触发独立同步。当前没有 GitHub/GHCR 写入；GHCR 包读取 404，不能区分未创建或权限不足。首次私有时需用户网页公开后补缺，不自动修改可见性。
+4. 本次原生/容器运行仅 Linux amd64；其余平台交叉编译或镜像组装，不伪造运行结果。首次正式正文为 init；既有已完成版本及产物不能覆盖。
 5. Forgejo Release latest API 与 OCI latest 的选择机制不同；发布 dev/历史版本须核对应用自动更新目标。本次不增加自定义更新目录。
-6. 备份/恢复、实际部署、旧远端在途工作流均待核实；真实 Forgejo 发布、独立 GitHub/GHCR 同步及公开镜像匿名分发均未验收。不读取运行 .env/数据库或复用真实 Telegram 进行检查；本地可达历史仅见根 .gitattributes，无 LFS 声明/指针，当前同步 USE_LFS=false。
+6. 备份/恢复、真实业务部署、旧 GitHub 在途工作流及独立 GitHub/GHCR 同步仍待验收。不读取运行 .env/数据库或复用真实 Telegram；本地可达历史仅见根 .gitattributes，无 LFS 声明/指针，当前同步 USE_LFS=false。
