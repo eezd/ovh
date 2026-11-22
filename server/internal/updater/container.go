@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"io/fs"
 	"os"
 	"strings"
 )
@@ -19,21 +20,25 @@ import (
 //
 // 容器的更新方式只有一个：拉新镜像、重建容器。数据在卷上，不受影响。
 func InContainer() bool {
+	return inContainer(os.Getenv("OVH_IN_CONTAINER"), os.DirFS("/"))
+}
+
+func inContainer(flag string, filesystem fs.FS) bool {
 	// 我们自己的镜像里显式设了这个 —— 最可靠
-	if v := strings.TrimSpace(os.Getenv("OVH_IN_CONTAINER")); v != "" && v != "0" && !strings.EqualFold(v, "false") {
+	if v := strings.TrimSpace(flag); v != "" && v != "0" && !strings.EqualFold(v, "false") {
 		return true
 	}
 	// Docker 会在容器根目录放这个文件
-	if _, err := os.Stat("/.dockerenv"); err == nil {
+	if _, err := fs.Stat(filesystem, ".dockerenv"); err == nil {
 		return true
 	}
 	// podman / containerd 等
-	if _, err := os.Stat("/run/.containerenv"); err == nil {
+	if _, err := fs.Stat(filesystem, "run/.containerenv"); err == nil {
 		return true
 	}
 	// 最后看 cgroup。注意 cgroup v2 下这一条经常什么都看不出来，
 	// 所以它只是兜底，不是主要判据。
-	if b, err := os.ReadFile("/proc/1/cgroup"); err == nil {
+	if b, err := fs.ReadFile(filesystem, "proc/1/cgroup"); err == nil {
 		s := string(b)
 		for _, needle := range []string{"docker", "containerd", "kubepods", "lxc"} {
 			if strings.Contains(s, needle) {
@@ -49,8 +54,8 @@ const ContainerUpdateHint = "检测到运行在容器里，自更新已停用。
 	"容器的更新方式是拉新镜像再重建容器：\n" +
 	"  docker compose pull && docker compose up -d\n" +
 	"或者：\n" +
-	"  docker pull ghcr.io/gokele/ovh:latest\n" +
-	"  docker rm -f ovh-console && docker run -d ... ghcr.io/gokele/ovh:latest\n\n" +
+	"  docker pull git.134333.xyz/eezd/ovh:latest\n" +
+	"  docker rm -f ovh-console && docker run -d ... git.134333.xyz/eezd/ovh:latest\n\n" +
 	"数据在挂载的卷上，重建容器不会丢。\n\n" +
 	"为什么不能在容器里自更新：新二进制只会写进容器的可写层，" +
 	"容器一重建就回到镜像里的旧版本 —— 你会看到「更新成功」之后版本号又变回去。"

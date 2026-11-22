@@ -15,7 +15,7 @@
 
 - 用户以现有本地代码为起点，不再拉取原上游。Forgejo 唯一 origin：`https://git.134333.xyz/eezd/ovh.git`，仓库已创建并读回确认公开；切换 origin 时保留了本地 HEAD/heads/tags/工作区，只清理原 origin 的过时远端跟踪引用。
 - 本地不添加 GitHub remote/helper；Forgejo 网页交付独立 `Manual GitHub sync (OVH)` 入口，不随发布自动运行。目标沿用原 origin 的 `eezd/ovh`、GHCR `ghcr.io/eezd/ovh`，预期公开、默认 main/dev 及可达 TAG；这些是待执行配置，真实目标设置、公开历史范围与权限须在同步前确认，不操作其他项目。
-- 本地分支 main，实施起点为 `025ac9629db0f50dae3133175fa8b6107564ecb3`。用户已授权提交/推送、发布 Secret 和真实发布；`a92bcf95`（完整实现）及 `758dfffa`（先生成路由再独立类型检查）已推送。`RELEASE_TOKEN` 已创建并读回名称，未配置 `MIRROR_TOKEN`。任务网页 #1 / API 47 因生成顺序失败；#2 / API 49 前端全过后因原有 Go 文件末尾多空行失败；两次本次资源清理均成功，未生成 Release/TAG。当前仅删除该空行，全后端 gofmt 无输出，待新提交继续发布。不包含业务部署或共享 Runner 修改。
+- 本地分支 main，实施起点为 `025ac9629db0f50dae3133175fa8b6107564ecb3`。用户已授权提交/推送、发布 Secret 和真实发布；`a92bcf95`（完整实现）、`758dfffa`（路由生成顺序）和 `94c1de4e`（Go 格式末尾空行）已推送。`RELEASE_TOKEN` 已创建并读回名称，未配置 `MIRROR_TOKEN`。任务 #1/API47、#2/API49、#3/API50 均在候选检查失败并精确清理成功；第三次失败为原有容器检测测试假设运行在裸机，当前用标准库 fs.FS 隔离文件系统测试依赖，保留所有容器检测/自更新安全语义并补 32 个场景。待新提交完成真实发布；不包含业务部署或共享 Runner 修改。
 - 正式版本使用所选提交 committer UTC 日期与 SHA 前 8 位：`YYYYMMDD-xxxxxxxx`，不是实际点击发布时间。根 `VERSION` 为遗留文件，不再参与新发布；本地构建默认 `dev`。
 
 ## 当前本地实现
@@ -37,9 +37,10 @@
 - `sh -n scripts/ci-check.sh`、Python AST、实际 YAML 手动触发/输入检查、新文件空白检查、`git diff --check` 通过；五个改动 Go 文件已 gofmt，复查无格式输出。无参考项目品牌/模板占位残留。
 - 临时复制实际 version.go 的纯标准库比较函数及 version_test.go，关闭网络/模块后 `go test -race -v <临时 version.go> <临时 version_test.go>`：11 子用例通过；这不是完整 handlers/updater 集成验证。
 - 完整 `go test -race -short ./...` 在清空业务环境、临时 HOME/数据目录、`GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local` 下尝试失败：本机依赖缓存缺 Gin、go-ovh、sqlx 等，错误 `module lookup disabled by GOPROXY=off`。未下载依赖，不宣称后端全测通过。
-- 本轮 Forgejo 17.0.2 只读 API 确认：仓库公开、为空、Actions 已开启，账户具备仓库 push 权限；分支、Secret 和 Actions runs 列表均空。正确用户级接口 `/user/actions/runners` 返回一个标签为 `docker`、状态 idle 的 Runner，仓库级和实例级列表为空。只读取必要状态/Secret 名称，没有设置 Secret、注册 Runner 或触发任务。
-- 真实 Actions #1（run 47）：工具安装、94 项控制器回归、来源冻结及候选隔离启动成功，前端 49 项测试通过；类型检查在 Vite 生成路由树之前运行，报 `Cannot find module './routeTree.gen'`，失败并清理成功。#2（run 49）实际通过 95 项控制器回归、前端 49 测试、构建及独立类型检查；Go 格式门禁发现 `server/internal/handlers/server_control_bootstate.go` 末尾多空行，失败并清理成功。最小修复仅删该空行，本地 `gofmt -l server` 已无输出。
-- 完整 vet、Go CGO/race 和无 CGO 全测、六平台编译、容器冒烟及真正发布均尚未通过；不得把部分检查或存在代码当作完整执行成功。
+- 发布前 Forgejo 17.0.2 只读 API 确认仓库公开、为空、Actions 开启且账户有 push 权限；当时分支/Secret/runs 均空。正确 `/user/actions/runners` 返回一个 `docker` 标签 idle Runner，仓库级和实例级列表为空。随后已按授权推送并设置发布 Secret，没有注册或修改 Runner。
+- 真实 Actions #1（run 47）：94 项控制器回归和前端 49 项测试通过，类型检查在路由生成前运行，报 `Cannot find module './routeTree.gen'`。#2（run 49）通过 95 项控制器回归、前端 49 测试、构建及独立类型检查；Go 格式门禁发现 `server/internal/handlers/server_control_bootstate.go` 末尾多空行，最小修复仅删空行。#3（run 50）进一步通过 go vet，race 测试仅 updater 原有 `TestInContainerEnvFlag` 失败：把 Docker 自身文件标记当成裸机误判，其他所有包 race 测试通过；三次任务清理均成功。
+- 新容器检测回归：清空业务环境、临时 HOME/TMP、关闭模块网络后 `go test -race -v server/internal/updater/container.go server/internal/updater/container_test.go` 通过；含 32 个文件系统/否定环境标记组合、正向环境标记和公开入口、更新提示契约。未跳过原检测规则，默认更新提示镜像也修为本库 Forgejo 镜像。
+- Go 全包 race 通过、无 CGO 全测、六平台编译、容器冒烟及真正发布均尚未完成；不得把部分检查或存在代码当作完整执行成功。
 
 ## 待办与风险
 
