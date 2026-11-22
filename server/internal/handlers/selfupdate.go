@@ -104,7 +104,7 @@ func SelfUpdate(state *app.State, restart func(exePath string)) gin.HandlerFunc 
 			return
 		}
 		latest := trimV(rel.TagName)
-		if !semverGreater(latest, Version) {
+		if !versionNewer(latest, Version) {
 			updateMu.Unlock()
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,

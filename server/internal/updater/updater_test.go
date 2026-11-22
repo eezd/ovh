@@ -237,19 +237,28 @@ func TestMarkHealthyClearsBackup(t *testing.T) {
 	}
 }
 
+func TestLatestReleaseURL(t *testing.T) {
+	t.Setenv("OVH_UPDATE_API", "")
+	if got := LatestReleaseURL(); got != "https://git.134333.xyz/api/v1/repos/eezd/ovh/releases/latest" {
+		t.Fatalf("默认更新源不正确: %q", got)
+	}
+	t.Setenv("OVH_UPDATE_API", " https://mirror.example.invalid/releases/latest ")
+	if got := LatestReleaseURL(); got != "https://mirror.example.invalid/releases/latest" {
+		t.Fatalf("未保留显式更新源覆盖: %q", got)
+	}
+}
+
 func TestFetchLatestParsesRelease(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(Release{TagName: "v1.2.3", Assets: []Asset{{Name: "a"}}})
+		if r.Header.Get("Accept") != "application/json" {
+			t.Errorf("更新请求的 Accept 不正确: %q", r.Header.Get("Accept"))
+		}
+		json.NewEncoder(w).Encode(Release{TagName: "20261122-aaaaaaaa", Assets: []Asset{{Name: AssetName()}}})
 	}))
 	defer srv.Close()
-	// FetchLatest 打的是写死的 GitHub 地址,这里只验证 JSON 结构解析没问题
-	var rel Release
-	resp, err := http.Get(srv.URL)
-	if err != nil {
-		t.Fatalf("请求假服务器失败: %v", err)
-	}
-	defer resp.Body.Close()
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil || rel.TagName != "v1.2.3" {
+	t.Setenv("OVH_UPDATE_API", srv.URL)
+	rel, err := FetchLatest()
+	if err != nil || rel.TagName != "20261122-aaaaaaaa" || rel.Assets[0].Name != AssetName() {
 		t.Fatalf("Release 解析失败: %v %+v", err, rel)
 	}
 }

@@ -6,26 +6,28 @@ A **sniping + monitoring + management** console for OVH bare-metal servers / VPS
 
 Watches stock across OVH datacenters in real time and auto-orders purchasable servers per your configuration (datacenter, RAM, storage, bandwidth, vRack). It also manages the full lifecycle of purchased servers (reboot / reinstall / IPMI / BIOS / netboot mode / maintenance tickets / contact changes / bandwidth / firewall / FTP backup / vRack / secondary DNS, and more). Multiple OVH accounts are supported at once, with sniping and monitoring isolated per account.
 
-> Go (Gin) + SQLite backend, Vite/React + TanStack + shadcn-ui frontend, `//go:embed` single-binary deployment (SQLite embedded, cross-platform with zero dependencies), mandatory OvhCredsGate, multi-account support, dual SQLite drivers (`modernc.org/sqlite` pure-Go / `mattn/go-sqlite3` cgo, auto-selected via build tags), **bilingual UI (Chinese/English, follows the browser, can be pinned manually)**, and automatic GitHub Releases update checks.
+> Go (Gin) + SQLite backend, Vite/React + TanStack + shadcn-ui frontend, `//go:embed` single-binary deployment (SQLite embedded, cross-platform with zero dependencies), mandatory OvhCredsGate, multi-account support, dual SQLite drivers (`modernc.org/sqlite` pure-Go / `mattn/go-sqlite3` cgo, auto-selected via build tags), **bilingual UI (Chinese/English, follows the browser, can be pinned manually)**, and automatic Forgejo Releases update checks.
 
 Performance: [prebuilt carts, connection warming and dispatch measurements](docs/PERFORMANCE.md#checkout-latency-english).
 
 ## Download
 
-Grab the binary for your platform from [Releases](https://github.com/gokele/ovh/releases), extract and run — **no Go, Node, or SQLite required**:
+Get a completed platform package from [Forgejo Releases](https://git.134333.xyz/eezd/ovh/releases), extract and run — **no Go, Node, or SQLite required**. The release pipeline builds six targets (`<version>` is `YYYYMMDD-xxxxxxxx`):
 
-| Platform | File |
+| Platform | Archive |
 |---|---|
-| Windows x64 | `ovh-server-windows-amd64.exe` |
-| Linux x64 | `ovh-server-linux-amd64` |
-| Linux ARM64 (Raspberry Pi / ARM cloud hosts) | `ovh-server-linux-arm64` |
+| Linux x64 / ARM64 | `ovh_<version>_linux_amd64.tar.gz` / `ovh_<version>_linux_arm64.tar.gz` |
+| macOS x64 / ARM64 | `ovh_<version>_darwin_amd64.tar.gz` / `ovh_<version>_darwin_arm64.tar.gz` |
+| Windows x64 / ARM64 | `ovh_<version>_windows_amd64.zip` / `ovh_<version>_windows_arm64.zip` |
+
+Each package contains `ovh-server` (`ovh-server.exe` on Windows) and `LICENSE`. Raw `ovh-server-<os>-<arch>[.exe]` assets and `checksums.txt` remain available for self-updates; `SHA256SUMS` covers only the six archives. A formal release is fully accepted only when it includes `release-complete.json`. See [release operations](docs/RELEASING.md) for publication and runtime validation limits.
 
 The frontend is embedded into the binary via `//go:embed`; once running, open `http://localhost:19998` for the full UI. Remember `chmod +x` on Linux. To build it yourself see [Deployment](#deployment).
 
 A Docker image is also provided (`linux/amd64` + `linux/arm64`):
 
 ```bash
-docker pull ghcr.io/gokele/ovh:latest
+docker pull git.134333.xyz/eezd/ovh:latest
 ```
 
 ## Order payment and stopping purchases
@@ -120,10 +122,10 @@ docker run -d --name ovh-console \
   -v "$PWD/data:/data" \
   -e API_SECRET_KEY=your-own-random-string \
   --restart unless-stopped \
-  ghcr.io/gokele/ovh:latest
+  git.134333.xyz/eezd/ovh:latest
 ```
 
-The image is built by a GitHub Action on tag push and published to `ghcr.io/gokele/ovh`, for `linux/amd64` and `linux/arm64`.
+Use the Forgejo web **Manual release (OVH)** workflow to publish `linux/amd64` and `linux/arm64` images to `git.134333.xyz/eezd/ovh`. Normal pushes and tags do not publish. Local Git connects only to Forgejo. GitHub/GHCR distribution uses the separate **Manual GitHub sync (OVH)** workflow in Forgejo; publishing does not trigger it. Initial publication, synchronization and anonymous image access require separate verification; see [release operations](docs/RELEASING.md).
 
 **All data lives under the single `/data` directory**: the SQLite database, the **database encryption key** (`.env`), caches, and logs. Back up that directory and you have everything.
 
@@ -147,7 +149,7 @@ npm run build
 # 2) Compile the single binary with the frontend (CGO_ENABLED=0 uses pure-Go SQLite; cross-compiling needs no gcc)
 cd ../server
 CGO_ENABLED=0 go build -tags ui -trimpath \
-  -ldflags "-s -w -X github.com/ovh-buy/server/internal/handlers.Version=$(cat ../VERSION)" \
+  -ldflags "-s -w -X github.com/ovh-buy/server/internal/handlers.Version=dev" \
   -o ovh-server .
 ./ovh-server
 ```
@@ -155,7 +157,7 @@ CGO_ENABLED=0 go build -tags ui -trimpath \
 On Windows, name the output `ovh-server.exe`; for cross-compilation prefix with `GOOS=linux GOARCH=arm64` etc.
 **No external SQLite library needed — the binary is self-contained.** It listens on `:19998` by default; open `http://localhost:19998`, and the database is created automatically at `./data/sniper.db`.
 
-> The Release page provides prebuilt binaries for Windows amd64 / Linux amd64 / Linux arm64 if you'd rather not compile.
+> Local builds default to `dev` and do not participate in automatic update comparisons. Formal versions use the selected commit's UTC committer date and first eight SHA characters, not the legacy `VERSION` file. Six cross-compiled targets do not imply six platforms have been runtime-tested.
 
 ### Option C: Development (frontend and backend separately)
 
@@ -242,7 +244,7 @@ Notification endpoints are configured in the settings page under "Notification C
 | Network & protection | ✅ | NICs / OLA / MRTG traffic graphs / DDoS mitigation / firewall / FTP backup |
 | Engagement (contract period) | ✅ | Both servers and VPS; destructive operations require double confirmation |
 | Privacy mode | ✅ | One-click masking of all IPs / MACs / reverse DNS |
-| Auto update check | ✅ | Pulls GitHub Releases and compares versions; shows a ✨ chip on new versions |
+| Auto update check | ✅ | Pulls Forgejo Releases and compares versions; shows a ✨ chip on new versions |
 | **In-place update** | ✅ | One-click self-replace + restart, SHA256-verified, auto-rollback if the new version fails to start |
 | **Choice of console access** | ✅ | HTML5 KVM / **Java KVM (.jnlp)** / SOL (URL) / SOL (SSH), user's choice |
 | Config-bound sniping | ❌ | Removed |
@@ -291,7 +293,7 @@ Notification endpoints are configured in the settings page under "Notification C
 - **Account management**: balance / OVH order records / refunds / email history (follows the current account)
 - **Order history**: orders + prices + countdowns + direct OVH order links, account chip per row
 - **Detailed logs**: live refresh, filter by level / keyword
-- **Auto update check**: the dashboard calls `GET /api/version/check-update` once on mount to compare against GitHub releases; new versions show a ✨ chip next to the version number linking to the release; the backend is purely passive — no goroutines, no timers
+- **Auto update check**: the dashboard calls `GET /api/version/check-update` once on mount to compare against Forgejo Releases; new versions show a ✨ chip next to the version number linking to the release; the backend is purely passive — no goroutines, no timers
 
 ## Persistence
 

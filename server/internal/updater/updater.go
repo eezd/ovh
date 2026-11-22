@@ -7,7 +7,7 @@
 //
 //  1. **必须校验 SHA256**。更新是"拿一个远程文件覆盖掉本机正在跑的程序",
 //     没有校验就等于给任何能中间人的网络一把远程代码执行的钥匙。
-//     校验值来自 Release 里的 checksums.txt(build.sh 发版时一起上传)。
+//     校验值来自 Release 里的 checksums.txt，由发布构建一起上传。
 //     没有这个文件就直接拒绝更新,不给"要不要冒险"的选项 —— 那种选项迟早会被点。
 //
 //  2. **临时文件必须和目标二进制同目录**。os.Rename 跨文件系统会失败,
@@ -37,17 +37,17 @@ import (
 )
 
 const (
-	// Repo 上游仓库,与 handlers 里的检查逻辑保持一致
-	Repo = "gokele/ovh"
-	// UserAgent GitHub API 要求带 UA
+	// Repo 代码与发布仓库，与检查更新的来源保持一致。
+	Repo = "eezd/ovh"
+	// UserAgent 更新源请求标识。
 	UserAgent = "OVH-Console-Updater"
-	// ChecksumAsset 校验和文件名(build.sh 发版时生成并上传)
+	// ChecksumAsset 保留既有裸二进制自更新的校验清单契约。
 	ChecksumAsset = "checksums.txt"
 	// 下载 200MB 上限,防止被喂一个超大文件撑爆磁盘
 	maxAssetBytes = 200 << 20
 )
 
-// Release GitHub Release 里我们用得上的字段
+// Release Forgejo Release 里我们用得上的字段
 type Release struct {
 	TagName string  `json:"tag_name"`
 	Name    string  `json:"name"`
@@ -63,7 +63,7 @@ type Asset struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
-// AssetName 当前平台对应的产物名,与 build.sh 的命名一致
+// AssetName 当前平台对应的裸二进制附件名，与发布构建保持一致。
 func AssetName() string {
 	name := fmt.Sprintf("ovh-server-%s-%s", runtime.GOOS, runtime.GOARCH)
 	if runtime.GOOS == "windows" {
@@ -90,7 +90,7 @@ func LatestReleaseURL() string {
 	if v := strings.TrimSpace(os.Getenv("OVH_UPDATE_API")); v != "" {
 		return v
 	}
-	return "https://api.github.com/repos/" + Repo + "/releases/latest"
+	return "https://git.134333.xyz/api/v1/repos/" + Repo + "/releases/latest"
 }
 
 // FetchLatest 取最新 Release
@@ -99,7 +99,7 @@ func FetchLatest() (*Release, error) {
 	if err != nil {
 		return nil, fmt.Errorf("更新源地址无效: %w", err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", UserAgent)
 	resp, err := httpClient(20 * time.Second).Do(req)
 	if err != nil {
@@ -108,7 +108,7 @@ func FetchLatest() (*Release, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("GitHub 返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("更新源返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var rel Release
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {

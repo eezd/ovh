@@ -8,19 +8,21 @@ OVH 独立服务器 / VPS / Eco 系列**抢购 + 监控 + 管理**控制台。
 
 > Go (Gin) + SQLite 后端、Vite/React + TanStack + shadcn-ui 前端、`//go:embed` 单二进制部署(自带 SQLite, 跨平台无依赖)、
 > 强制 OvhCredsGate、多账户支持、双 SQLite driver(`modernc.org/sqlite` 纯 Go / `mattn/go-sqlite3` cgo, build tag 自动选)、
-> **中英双语界面(跟随浏览器,可手动固定)**、自动检测 GitHub Releases 更新。
+> **中英双语界面(跟随浏览器,可手动固定)**、自动检测 Forgejo Releases 更新。
 
 性能说明：[预装购物车、连接预热与派发延迟测量](docs/PERFORMANCE.md)。
 
 ## 下载
 
-去 [Releases](https://github.com/gokele/ovh/releases) 拿对应平台的二进制,解压即用,**不需要装 Go、Node 或 SQLite**:
+去 [Forgejo Releases](https://git.134333.xyz/eezd/ovh/releases) 获取已完成发布的平台包,解压即用,**不需要装 Go、Node 或 SQLite**。发布流程提供以下六个平台（`<版本>` 为 `YYYYMMDD-xxxxxxxx`）：
 
-| 平台 | 文件 |
+| 平台 | 归档包 |
 |---|---|
-| Windows x64 | `ovh-server-windows-amd64.exe` |
-| Linux x64 | `ovh-server-linux-amd64` |
-| Linux ARM64(树莓派 / ARM 云主机) | `ovh-server-linux-arm64` |
+| Linux x64 / ARM64 | `ovh_<版本>_linux_amd64.tar.gz` / `ovh_<版本>_linux_arm64.tar.gz` |
+| macOS x64 / ARM64 | `ovh_<版本>_darwin_amd64.tar.gz` / `ovh_<版本>_darwin_arm64.tar.gz` |
+| Windows x64 / ARM64 | `ovh_<版本>_windows_amd64.zip` / `ovh_<版本>_windows_arm64.zip` |
+
+每个包包含 `ovh-server`（Windows 为 `ovh-server.exe`）及 `LICENSE`。发布同时保留 `ovh-server-<系统>-<架构>[.exe]` 裸二进制及 `checksums.txt` 供自更新，`SHA256SUMS` 仅覆盖六个归档包。仅有 `release-complete.json` 的正式版本视为流程完整验收；发布部署与跨平台运行范围见 [发布说明](docs/RELEASING.md)。
 
 前端已经用 `//go:embed` 嵌进二进制,跑起来直接开 `http://localhost:19998` 就是完整界面。
 Linux 上记得 `chmod +x`。想自己编译见[部署方式](#部署方式)。
@@ -28,7 +30,7 @@ Linux 上记得 `chmod +x`。想自己编译见[部署方式](#部署方式)。
 也提供 Docker 镜像(`linux/amd64` + `linux/arm64`):
 
 ```bash
-docker pull ghcr.io/gokele/ovh:latest
+docker pull git.134333.xyz/eezd/ovh:latest
 ```
 
 ## 订单付款与停止抢购
@@ -123,10 +125,10 @@ docker run -d --name ovh-console \
   -v "$PWD/data:/data" \
   -e API_SECRET_KEY=换成你自己的随机串 \
   --restart unless-stopped \
-  ghcr.io/gokele/ovh:latest
+  git.134333.xyz/eezd/ovh:latest
 ```
 
-镜像由打 tag 时的 GitHub Action 构建并推到 `ghcr.io/gokele/ovh`,提供 `linux/amd64` 与 `linux/arm64`。
+镜像由 Forgejo 网页中的 **Manual release (OVH)** 手动流程发布至 `git.134333.xyz/eezd/ovh`，提供 `linux/amd64` 与 `linux/arm64`；普通 push 和 tag 不触发发布。本地只连接 Forgejo；GitHub/GHCR 分发由 Forgejo 网页中独立的 **Manual GitHub sync (OVH)** 手动入口执行，不自动随发布运行。首次发布、同步及镜像匿名拉取须分别验收，见 [发布说明](docs/RELEASING.md)。
 
 **数据全在 `/data` 这一个目录下**:SQLite 数据库、**数据库加密密钥**(`.env`)、缓存、日志。备份就备份这个目录。
 
@@ -154,7 +156,7 @@ npm run build
 # 2) 编译带前端的单二进制(CGO_ENABLED=0 走纯 Go SQLite,交叉编译不需要 gcc)
 cd ../server
 CGO_ENABLED=0 go build -tags ui -trimpath \
-  -ldflags "-s -w -X github.com/ovh-buy/server/internal/handlers.Version=$(cat ../VERSION)" \
+  -ldflags "-s -w -X github.com/ovh-buy/server/internal/handlers.Version=dev" \
   -o ovh-server .
 ./ovh-server
 ```
@@ -163,7 +165,7 @@ Windows 把产物名改成 `ovh-server.exe` 即可;交叉编译加 `GOOS=linux G
 **不需要外部 SQLite 库,二进制自带。** 默认监听 `:19998`,浏览器打开 `http://localhost:19998` 即用,
 数据库自动建在 `./data/sniper.db`。
 
-> Release 页提供 Windows amd64 / Linux amd64 / Linux arm64 三个预编译产物,不想自己编译可以直接下。
+> 本地构建默认 `dev`，不参与自动更新比较；正式版本从所选提交的 UTC 提交日期和前 8 位 SHA 计算，不再读取遗留 `VERSION` 文件。发布流程构建六个平台，交叉编译不代表所有平台均已实际运行。
 
 ### 方式 C:开发(前后端分开跑)
 
@@ -251,7 +253,7 @@ OVH 凭据**不放 env**,通过前端 OvhCredsGate / 设置页"OVH 账户" tab �
 | 网络与防护 | ✅ | 网卡 / OLA / MRTG 流量图 / DDoS 缓解 / 防火墙 / Backup FTP |
 | 合同期(engagement) | ✅ | 服务器与 VPS 双端,销毁类操作强制二次确认 |
 | 隐私模式 | ✅ | 一键打码所有 IP / MAC / 反向 DNS |
-| 自动检测更新 | ✅ | 拉 GitHub Releases 比版本号,有新版显示 ✨ |
+| 自动检测更新 | ✅ | 拉 Forgejo Releases 比版本号,有新版显示 ✨ |
 | **在线更新** | ✅ | 点一下自替换 + 自动重启,强制校验 SHA256,新版起不来自动回滚 |
 | **控制台接入方式可选** | ✅ | HTML5 KVM / **Java KVM(.jnlp)** / SOL(URL) / SOL(SSH),由用户选 |
 | 配置绑定狙击 | ❌ | 已下线 |
@@ -301,7 +303,7 @@ OVH 凭据**不放 env**,通过前端 OvhCredsGate / 设置页"OVH 账户" tab �
 - **账户管理**:余额 / 订单记录 / 退款记录 / 邮件历史(按当前账户切换)
 - **抢购历史**:订单 + 价格 + 倒计时 + OVH 订单链接直跳,每行带账户标识 chip
 - **详细日志**:实时刷新,按级别 / 关键字筛选
-- **自动检测更新**:仪表盘 mount 时调一次 `GET /api/version/check-update` 拉 GitHub releases 比版本号,有新版在版本号旁显示 ✨ chip 跳 release 页;后端纯被动响应,无 goroutine / 无定时
+- **自动检测更新**:仪表盘 mount 时调一次 `GET /api/version/check-update` 拉 Forgejo Releases 比版本号,有新版在版本号旁显示 ✨ chip 跳 release 页;后端纯被动响应,无 goroutine / 无定时
 
 ## 持久化
 

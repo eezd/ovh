@@ -35,15 +35,14 @@ RUN go mod download
 COPY server/ ./
 # 前端产物必须在 go build 之前就位 —— //go:embed all:web 是编译期读的
 COPY --from=webbuild /app/server/web ./web
-COPY VERSION /app/VERSION
 
+ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
 # CGO_ENABLED=0：纯 Go SQLite，静态链接，交叉编译不需要 gcc
 # -tags ui：触发 //go:embed，把前端打进二进制
-# 版本号注入的路径必须和 build.sh 一致，否则自更新会拿 "dev" 去比较版本
-RUN VERSION="$(cat /app/VERSION)" && \
-    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+# 本地构建默认 dev；正式 Actions 从固定提交计算并注入 YYYYMMDD-xxxxxxxx。
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -tags ui -trimpath \
       -ldflags "-s -w -X github.com/ovh-buy/server/internal/handlers.Version=${VERSION}" \
       -o /out/ovh-server .
@@ -51,7 +50,7 @@ RUN VERSION="$(cat /app/VERSION)" && \
 # ---- 4. 运行时 ----
 FROM alpine:3.20
 
-# ca-certificates：要访问 OVH / Telegram / GitHub 的 HTTPS
+# ca-certificates：要访问 OVH / Telegram / Forgejo 的 HTTPS
 # tzdata：日志和「检测时间」用的是本地时区，没有它容器里全是 UTC
 # su-exec：entrypoint 以 root 修完 /data 归属后用它降权
 RUN apk add --no-cache ca-certificates tzdata su-exec

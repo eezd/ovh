@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"github.com/ovh-buy/server/internal/updater"
 )
 
-// Version 当前二进制版本。build.sh 用 -ldflags "-X github.com/ovh-buy/server/internal/handlers.Version=x.y.z" 注入。
+// Version 当前二进制版本，由发布构建用 ldflags 注入 YYYYMMDD-xxxxxxxx。
 // 默认 "dev" 给 go run / 未注入的 build。
 var Version = "dev"
 
@@ -32,8 +33,8 @@ func GetVersion(state *app.State) gin.HandlerFunc {
 // "实际装上的版本"不是同一个的诡异现象。
 const updateUserAgent = "OVH-Console-UpdateChecker"
 
-// githubRelease 只挑要用的字段反序列化
-type githubRelease struct {
+// remoteRelease 只挑要用的字段反序列化。
+type remoteRelease struct {
 	TagName     string `json:"tag_name"`
 	Name        string `json:"name"`
 	HTMLURL     string `json:"html_url"`
@@ -64,8 +65,27 @@ func parseSemver(s string) [3]int {
 	return v
 }
 
-// semverGreater latest > current ?
-func semverGreater(latest, current string) bool {
+var releaseVersionPattern = regexp.MustCompile(`^[0-9]{8}-[0-9a-f]{8}$`)
+
+// versionNewer 支持日期 + SHA，并保留旧三段式版本迁移。
+// 同日的哈希没有大小关系；由更新源的 latest 选择结果决定更新目标。
+func versionNewer(latest, current string) bool {
+	latest, current = trimV(latest), trimV(current)
+	if latest == current || current == "dev" {
+		return false
+	}
+	if releaseVersionPattern.MatchString(latest) {
+		if _, err := time.Parse("20060102", latest[:8]); err != nil {
+			return false
+		}
+		if releaseVersionPattern.MatchString(current) {
+			return latest[:8] >= current[:8]
+		}
+		return true
+	}
+	if releaseVersionPattern.MatchString(current) {
+		return false
+	}
 	l := parseSemver(latest)
 	c := parseSemver(current)
 	for i := 0; i < 3; i++ {
@@ -80,14 +100,13 @@ func semverGreater(latest, current string) bool {
 }
 
 // CheckUpdate GET /api/version/check-update
-// 收到请求 → 直连 GitHub 拉 gokele/ovh 最新 release,跟本地 Version 比一下。
+// 收到请求后从 Forgejo 查询最新 Release，再与本地 Version 比较。
 // 后端不缓存、不定时跑、不存任何状态,纯粹被动响应:每次访问触发一次拉取。
 // 频率控制全交给前端 React Query 的 staleTime(同一会话 1h 内不重复请求)。
 // dev 版本(未注入 ldflags)也返回 latest 信息,但 hasUpdate 始终 false,避免开发时刷屏。
 func CheckUpdate(state *app.State) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 与真正执行更新的 updater 用同一个来源:否则设了 OVH_UPDATE_API(私有镜像)之后,
-		// 这里显示"有 v1.2.3",更新器却去 GitHub 抓另一个版本,用户看到的和装上的对不上
+		// 与实际更新使用相同的来源，并保留 OVH_UPDATE_API 的显式覆盖。
 		url := updater.LatestReleaseURL()
 		client := &http.Client{Timeout: 15 * time.Second}
 		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, url, nil)
@@ -95,7 +114,7 @@ func CheckUpdate(state *app.State) gin.HandlerFunc {
 			c.JSON(http.StatusBadGateway, gin.H{"error": "更新源地址无效: " + err.Error(), "current": Version})
 			return
 		}
-		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", updateUserAgent)
 
 		resp, err := client.Do(req)
@@ -125,14 +144,14 @@ func CheckUpdate(state *app.State) gin.HandlerFunc {
 			return
 		}
 
-		var rel githubRelease
+		var rel remoteRelease
 		if err := json.Unmarshal(body, &rel); err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "current": Version})
 			return
 		}
 
 		latest := strings.TrimPrefix(rel.TagName, "v")
-		hasUpdate := Version != "dev" && semverGreater(latest, Version)
+		hasUpdate := Version != "dev" && versionNewer(latest, Version)
 
 		c.JSON(http.StatusOK, gin.H{
 			"current":     Version,

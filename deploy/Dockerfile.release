@@ -1,0 +1,15 @@
+# Assemble only the verified prebuilt Linux binaries; do not rebuild candidate code here.
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates tzdata su-exec
+ARG TARGETPLATFORM
+COPY --chmod=755 ${TARGETPLATFORM}/ovh-server /usr/local/bin/ovh-server
+COPY ${TARGETPLATFORM}/LICENSE /usr/share/licenses/ovh/LICENSE
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+ENV DATA_DIR=/data OVH_ENV_FILE=/data/.env PORT=20000 LISTEN_HOST=0.0.0.0 \
+    TZ=Asia/Shanghai OVH_IN_CONTAINER=1
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 20000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD wget -qO- "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1 || exit 1
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
