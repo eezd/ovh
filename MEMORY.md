@@ -15,7 +15,7 @@
 
 - 用户以现有本地代码为起点，不再拉取原上游。Forgejo 唯一 origin：`https://git.134333.xyz/eezd/ovh.git`，仓库已创建并读回确认公开；切换 origin 时保留了本地 HEAD/heads/tags/工作区，只清理原 origin 的过时远端跟踪引用。
 - 本地不添加 GitHub remote/helper；Forgejo 网页交付独立 `Manual GitHub sync (OVH)` 入口，不随发布自动运行。目标沿用原 origin 的 `eezd/ovh`、GHCR `ghcr.io/eezd/ovh`，预期公开、默认 main/dev 及可达 TAG；这些是待执行配置，真实目标设置、公开历史范围与权限须在同步前确认，不操作其他项目。
-- 本地分支 main，实施起点为 `025ac9629db0f50dae3133175fa8b6107564ecb3`。2026-11-22 用户已授权提交/推送、发布 Secret 和真实发布；实现提交 `a92bcf9535ea51e9305ece25fadf78599d424db8` 已推送，`RELEASE_TOKEN` 已创建并读回名称，未配置 `MIRROR_TOKEN`。首次任务网页 #1 / API run 47 固定该 SHA，前端类型检查因尚未生成忽略的路由树失败，清理步骤成功；正在修复为先构建生成路由再独立类型检查，保留全部检查后用新提交发布。不包含业务部署或共享 Runner 修改。
+- 本地分支 main，实施起点为 `025ac9629db0f50dae3133175fa8b6107564ecb3`。用户已授权提交/推送、发布 Secret 和真实发布；`a92bcf95`（完整实现）及 `758dfffa`（先生成路由再独立类型检查）已推送。`RELEASE_TOKEN` 已创建并读回名称，未配置 `MIRROR_TOKEN`。任务网页 #1 / API 47 因生成顺序失败；#2 / API 49 前端全过后因原有 Go 文件末尾多空行失败；两次本次资源清理均成功，未生成 Release/TAG。当前仅删除该空行，全后端 gofmt 无输出，待新提交继续发布。不包含业务部署或共享 Runner 修改。
 - 正式版本使用所选提交 committer UTC 日期与 SHA 前 8 位：`YYYYMMDD-xxxxxxxx`，不是实际点击发布时间。根 `VERSION` 为遗留文件，不再参与新发布；本地构建默认 `dev`。
 
 ## 当前本地实现
@@ -38,8 +38,8 @@
 - 临时复制实际 version.go 的纯标准库比较函数及 version_test.go，关闭网络/模块后 `go test -race -v <临时 version.go> <临时 version_test.go>`：11 子用例通过；这不是完整 handlers/updater 集成验证。
 - 完整 `go test -race -short ./...` 在清空业务环境、临时 HOME/数据目录、`GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local` 下尝试失败：本机依赖缓存缺 Gin、go-ovh、sqlx 等，错误 `module lookup disabled by GOPROXY=off`。未下载依赖，不宣称后端全测通过。
 - 本轮 Forgejo 17.0.2 只读 API 确认：仓库公开、为空、Actions 已开启，账户具备仓库 push 权限；分支、Secret 和 Actions runs 列表均空。正确用户级接口 `/user/actions/runners` 返回一个标签为 `docker`、状态 idle 的 Runner，仓库级和实例级列表为空。只读取必要状态/Secret 名称，没有设置 Secret、注册 Runner 或触发任务。
-- 真实 Actions #1（run 47）：工具安装、95 项新增前的 94 项控制器回归、来源冻结及候选隔离启动成功，候选内前端 49 项测试通过；`npx tsc -b --noEmit` 在 Vite 生成路由树之前运行导致 `Cannot find module './routeTree.gen'`，任务失败且本次清理成功。修复 CI 顺序后待重新验收。
-- 完整 vet、Go CGO/race 和无 CGO 全测、前端构建、六平台编译、容器冒烟及真正发布均尚未通过；不得把部分检查或存在代码当作完整执行成功。
+- 真实 Actions #1（run 47）：工具安装、94 项控制器回归、来源冻结及候选隔离启动成功，前端 49 项测试通过；类型检查在 Vite 生成路由树之前运行，报 `Cannot find module './routeTree.gen'`，失败并清理成功。#2（run 49）实际通过 95 项控制器回归、前端 49 测试、构建及独立类型检查；Go 格式门禁发现 `server/internal/handlers/server_control_bootstate.go` 末尾多空行，失败并清理成功。最小修复仅删该空行，本地 `gofmt -l server` 已无输出。
+- 完整 vet、Go CGO/race 和无 CGO 全测、六平台编译、容器冒烟及真正发布均尚未通过；不得把部分检查或存在代码当作完整执行成功。
 
 ## 待办与风险
 
