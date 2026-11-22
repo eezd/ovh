@@ -47,12 +47,13 @@
 ## 独立 GitHub / GHCR 同步
 
 - 工作流 `.forgejo/workflows/sync-github.yml`：网页 **Manual GitHub sync (OVH)**，仅 `workflow_dispatch`、无自定义输入；固定可信 main SHA，与发布共享 `ovh-delivery` / `cancel-in-progress: false`，不嵌套 dispatch、不构建、不部署。
-- 本地配置目标沿用原 origin 的 `eezd/ovh`，预期 GitHub 公开仓库及 `ghcr.io/eezd/ovh`；默认范围为已存在的 main/dev 及其历史可达 TAG。尚未读取或验证 GitHub 目标设置；**首次执行前必须确认目标、公开历史范围与授权**，不将这些配置视为已验收状态。不创建缺失的 dev、不推其他分支、不删除目标独有历史。
-- `RELEASE_TOKEN` 仅在同步步骤映射 `FORGEJO_TOKEN`，`MIRROR_TOKEN` 仅在同步步骤映射 `GITHUB_TOKEN`。需分别具备仓库/API、精确 HTTPS Git URL、Registry 必要权限，以及读取 GitHub Actions 设置的权限。发布步骤不使用 GitHub Secret。
+- 本地配置目标沿用原 origin 的 `eezd/ovh`，预期 GitHub 公开仓库及 `ghcr.io/eezd/ovh`；默认范围为已存在的 main/dev 及其历史可达 TAG。这里登记目标配置，已读取的远端状态与实际验收记录见 `MEMORY.md`；**首次执行前必须确认目标、公开历史范围与授权**，不将配置或旧查询结果视为本次已验收状态。不创建缺失的 dev、不推其他分支、不删除目标独有历史。
+- `RELEASE_TOKEN` 仅在同步步骤映射 `FORGEJO_TOKEN`，`MIRROR_TOKEN` 仅在同步步骤映射 `GITHUB_TOKEN`。同一个 `MIRROR_TOKEN` 用于 GitHub API/Git 和 GHCR，须为 **personal access token (classic)**；GHCR 不支持以 fine-grained PAT 完成此 Registry 认证。按仓库可见性、工作流文件及包读写需要核实 `repo` / `workflow` / `write:packages` 等 scope，不默认全权限。还需核实读取 GitHub Actions 设置的权限。发布步骤不使用 GitHub Secret。
 - 写入前核对令牌 owner、目标可见性/非归档状态/写权限与 **GitHub Actions 已关闭**。未关闭则零写入停止；流程不替用户关闭 Actions 或修改共享配置。凭据仅保存在本次 run/attempt 临时 HOME、精确 URL credential 文件和 Registry authfile，不读取宿主 Token/helper。
 - 只同步带有可信 `release-complete.json` 证明的正式 Forgejo 版本：六归档包、`SHA256SUMS`、`build.json` 原字节及原始标题/正文；内部完成标记、`packages.json` 和自更新专用裸二进制/`checksums.txt` 不外推。缺少原始证据的历史正式版本报告为缺口，不重建冒充原件；普通非版本 TAG 仅限获准分支历史内。
-- 先预检来源/目标摘要、引用和冲突；分支只允许普通快进，TAG/已存在附件/版本镜像不覆盖。镜像使用 `skopeo copy --all --preserve-digests` 原摘要复制 Linux 双架构，不重新构建。来源和目标均以认证、独立 HOME/空 authfile 匿名逐字节核对顶层及两个子清单。
-- GitHub Release 在附件和镜像验收后才由草稿转正式；认证或匿名验收失败保留已写草稿，不推进 latest，不伪装全链路成功。首次 GHCR 包可能仍为私有，需用户在 GitHub 网页将其改为公开后手动重跑补缺；流程不自动修改包可见性。
+- 先预检来源/目标摘要、引用和冲突；分支只允许普通快进，TAG/已存在附件/版本镜像不覆盖。镜像使用 `skopeo copy --all --preserve-digests` 原摘要复制 Linux 双架构，不重新构建。来源和目标均以认证、独立 HOME/空 authfile 匿名逐字节核对顶层及两个子清单。若来源完成记录声明 `build.json.image.tags`，须准确对应主版本及两架构摘要，并以两种身份读回来源的可读架构标签；缺失或错配在目标写入前失败。旧完成记录没有 `tags` 时继续兼容，不回补标签、不修改记录；GHCR 无须额外复制这些架构标签。
+- GitHub Release 在附件和镜像验收后才由草稿转正式；认证或匿名验收失败保留已写草稿，不推进 latest，不伪装全链路成功。匿名失败提示实际阶段、镜像引用及适用的目标包入口，保留异常链但不输出传输原文。若 latest 写入后的匿名验收失败，会明确提示别名已指向目标摘要，不能误报为零写入，也不自动回滚。
+- **GHCR 首次创建默认 private**，关联公开仓库或设置 OCI source 标签不自动公开包。整包删除后重建须重新确认可见性，不能复用旧公开结论；正常同名包的新版本不需要每次重新设置。若实际确认目标包为 private，获授权的管理员在 [eezd/ovh 包页面](https://github.com/users/eezd/packages/container/package/ovh)进入 **Package settings → Danger Zone → Change visibility → Public** 并确认；公开后不能改回 private，须先确认公开内容。随后手动重跑，只补缺并独立匿名验收，不删除重建包或重新编译。404/403 不能单独证明包为私有，应同时核查权限、网络及摘要冲突；流程不自动修改可见性，也不发送虚构的 REST `visibility=public` 参数。官方依据：[GHCR 认证及首次可见性](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)、[包可见性设置](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)。
 - 重跑只核对和补齐缺失项；同名冲突停止、不强推、不清空历史。两端 OCI `:latest` 仍只按最新已验收 main 祖先推进，dev/历史重跑不得回退，未知别名或分叉停止，无 `latest` Git TAG。Forgejo 主版本及 latest 只复制索引（`--multi-arch=index-only --preserve-digests`）；GHCR 版本及 latest 仍用 `--all --preserve-digests` 复制完整双架构。工具或 Registry 不支持 index-only 时明确失败，不回退到递归复制。
 - 当前可达 Git 历史未发现 LFS 声明或指针，配置 `USE_LFS=false`；引入 LFS 后须同步核实该配置与对象传输范围。真实同步及 GHCR 匿名分发均未执行验收，不能因同步未运行就判定 Forgejo 发布受阻。
 

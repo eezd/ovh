@@ -357,12 +357,16 @@ class SyncTests(unittest.TestCase):
             platforms['linux/' + arch] = digest(raw)
             manifests.append({'platform': {'os': 'linux', 'architecture': arch}, 'digest': digest(raw)})
             self.manifests[SOURCE_IMAGE + '@' + digest(raw)] = raw
+            self.manifests[SOURCE_IMAGE + ':' + tag + '-' + arch] = raw
         top = json.dumps({'schemaVersion': 2, 'manifests': manifests}).encode()
         self.manifests[SOURCE_IMAGE + ':' + tag] = self.manifests[SOURCE_IMAGE + '@' + digest(top)] = top
         build = json.dumps({'version': tag, 'source_branch': branch, 'source_sha': sha, 'previous_tag': None,
                             'packages': [{'name': name, 'sha256': sha256(body)} for name, body in packages.items()],
                             'image': {'ref': SOURCE_IMAGE + ':' + tag, 'digest': digest(top),
-                                      'platforms': platforms}}).encode()
+                                      'platforms': platforms, 'tags': {tag: digest(top), **{
+                                          tag + '-' + arch: platforms['linux/' + arch]
+                                          for arch in ('amd64', 'arm64')
+                                      }}}}).encode()
         sums = ''.join(f'{sha256(body)}  {name}\n' for name, body in packages.items()).encode()
         completion = json.dumps({'version': tag, 'source_sha': sha, 'build_sha256': sha256(build)}).encode()
         assets = []
@@ -735,10 +739,10 @@ class SyncTests(unittest.TestCase):
 
     def test_mirror_anonymous_failure_retains_draft_then_retry_only_fills_gaps(self):
         original = self.scope['verify_anonymous_image']
-        def verify(reference, *args):
+        def verify(reference, *args, **kwargs):
             if reference.startswith(TARGET_IMAGE + ':'):
                 raise RuntimeError('fixture anonymous registry failure')
-            return original(reference, *args)
+            return original(reference, *args, **kwargs)
         with patch.dict(self.scope, verify_anonymous_image=verify):
             with self.assertRaisesRegex(RuntimeError, 'anonymous registry failure'):
                 self.sync()
@@ -752,6 +756,157 @@ class SyncTests(unittest.TestCase):
         for ref in images:
             self.assertEqual(self.oci_writes.count(ref), 1)
         self.assertFalse(any(r['draft'] for r in self.dst_releases.values()))
+
+    @contextlib.contextmanager
+    def deny_anonymous_manifest(self, reference):
+        def denied(args, phase, **kwargs):
+            if args[0:2] == ['skopeo', 'inspect'] and args[-1] == 'docker://' + reference:
+                raise RuntimeError('fixture denied ' + TOKENS['GITHUB_TOKEN'])
+            return self.run_tool(args, phase, **kwargs)
+        with patch.object(self.scope['Runtime'], 'run', side_effect=denied):
+            yield
+
+    def change_build(self, release, update):
+        assets = {asset['name']: asset['id'] for asset in release['assets']}
+        build = json.loads(self.src_assets[assets['build.json']])
+        update(build)
+        self.src_assets[assets['build.json']] = json.dumps(build).encode()
+        completion = json.loads(self.src_assets[assets['release-complete.json']])
+        completion['build_sha256'] = sha256(self.src_assets[assets['build.json']])
+        self.src_assets[assets['release-complete.json']] = json.dumps(completion).encode()
+
+    def test_readable_architecture_tags_missing_or_corrupt_stop_before_writes(self):
+        tag = '20261108-' + self.first[:8]
+        for arch in ('amd64', 'arm64'):
+            reference = SOURCE_IMAGE + ':' + tag + '-' + arch
+            original = self.manifests[reference]
+            for content in (None, original + b' '):
+                with self.subTest(arch=arch, missing=content is None):
+                    if content is None:
+                        del self.manifests[reference]
+                    else:
+                        self.manifests[reference] = content
+                    with self.assertRaises(RuntimeError):
+                        self.sync()
+                    self.assertEqual(self.refs(), set())
+                    self.assertEqual((self.http_writes, self.oci_writes), ([], []))
+                    self.manifests[reference] = original
+
+    def test_readable_tag_metadata_must_match_exact_mapping(self):
+        release = self.releases['20261108-' + self.first[:8]]
+        for tags in ({}, None, {'unexpected': 'sha256:' + 'a' * 64}):
+            with self.subTest(tags=tags):
+                self.change_build(release, lambda build: build['image'].update(tags=tags))
+                with self.assertRaisesRegex(RuntimeError, '可读架构标签记录'):
+                    self.sync()
+                self.assertEqual(self.refs(), set())
+                self.assertEqual((self.http_writes, self.oci_writes), ([], []))
+
+    def test_old_completed_records_without_tags_are_reused_without_backfill(self):
+        for release in self.releases.values():
+            if not release['draft'] and not release['prerelease']:
+                self.change_build(release, lambda build: build['image'].pop('tags'))
+        for reference in list(self.manifests):
+            if reference.endswith(('-amd64', '-arm64')):
+                del self.manifests[reference]
+        self.sync()
+        self.http_writes.clear()
+        self.oci_writes.clear()
+        self.sync()
+        self.assertEqual((self.http_writes, self.oci_writes), ([], []))
+        self.assertFalse(any(ref.endswith(('-amd64', '-arm64')) for ref in self.manifests))
+
+    def test_source_readable_tag_anonymous_denial_has_context_and_zero_writes(self):
+        reference = SOURCE_IMAGE + ':20261108-' + self.first[:8] + '-arm64'
+        with self.deny_anonymous_manifest(reference):
+            with self.assertRaisesRegex(RuntimeError, 'Forgejo 来源写入前预检.*匿名验收失败') as raised:
+                self.sync()
+        self.assertIn(SOURCE_IMAGE + ':20261108-' + self.first[:8], str(raised.exception))
+        self.assertIn(TOKENS['GITHUB_TOKEN'], str(raised.exception.__cause__))
+        self.assertNotIn(TOKENS['GITHUB_TOKEN'], str(raised.exception) + self.output)
+        self.assertNotIn('Change visibility', str(raised.exception))
+        self.assertEqual(self.refs(), set())
+        self.assertEqual((self.http_writes, self.oci_writes), ([], []))
+
+    def test_source_child_anonymous_denials_stop_before_writes(self):
+        tag = '20261108-' + self.first[:8]
+        build_asset = next(asset['id'] for asset in self.releases[tag]['assets'] if asset['name'] == 'build.json')
+        platforms = json.loads(self.src_assets[build_asset])['image']['platforms']
+        for arch in ('amd64', 'arm64'):
+            reference = SOURCE_IMAGE + '@' + platforms['linux/' + arch]
+            with self.subTest(arch=arch), self.deny_anonymous_manifest(reference):
+                with self.assertRaisesRegex(RuntimeError, 'Forgejo 来源写入前预检'):
+                    self.sync()
+            self.assertEqual(self.refs(), set())
+            self.assertEqual((self.http_writes, self.oci_writes), ([], []))
+
+    def test_target_child_anonymous_denials_retain_draft_without_latest(self):
+        tag = sorted(tag for tag, release in self.releases.items()
+                     if not release['draft'] and not release['prerelease'])[0]
+        top = json.loads(self.manifests[SOURCE_IMAGE + ':' + tag])
+        for manifest in top['manifests']:
+            with self.subTest(platform=manifest['platform']):
+                self.dst_releases.clear()
+                self.dst_assets.clear()
+                self.http_writes.clear()
+                self.oci_writes.clear()
+                for ref in list(self.manifests):
+                    if ref.startswith(TARGET_IMAGE):
+                        del self.manifests[ref]
+                reference = TARGET_IMAGE + '@' + manifest['digest']
+                with self.deny_anonymous_manifest(reference):
+                    with self.assertRaisesRegex(RuntimeError, 'GHCR 版本镜像已存在且认证验收通过'):
+                        self.sync()
+                self.assertTrue(all(release['draft'] for release in self.dst_releases.values()))
+                self.assertFalse(any(ref.endswith(':latest') for ref in self.oci_writes))
+
+    def test_uploaded_image_anonymous_diagnostic_retains_draft_and_reuses_uploads(self):
+        tag = sorted(tag for tag, release in self.releases.items()
+                     if not release['draft'] and not release['prerelease'])[0]
+        reference = TARGET_IMAGE + ':' + tag
+        with self.deny_anonymous_manifest(reference):
+            with self.assertRaises(RuntimeError) as raised:
+                self.sync()
+        message = str(raised.exception)
+        for text in ('认证验收通过', 'GitHub 草稿转正式前', reference,
+                     'https://github.com/users/owner/packages/container/package/project',
+                     '若确认首次创建或整包重建的包为 private', '获授权', 'Change visibility → Public'):
+            self.assertIn(text, message)
+        self.assertNotIn(TOKENS['GITHUB_TOKEN'], message + self.output)
+        self.assertIn(TOKENS['GITHUB_TOKEN'], str(raised.exception.__cause__))
+        self.assertTrue(all(release['draft'] for release in self.dst_releases.values()))
+        self.assertFalse(any(ref.endswith(':latest') for ref in self.oci_writes))
+        assets = copy.deepcopy(self.dst_assets)
+        uploaded = list(self.oci_writes)
+        self.sync()
+        for asset_id, asset in assets.items():
+            self.assertEqual(self.dst_assets[asset_id], asset)
+        for ref in uploaded:
+            self.assertEqual(self.oci_writes.count(ref), 1)
+        self.assertFalse(any(release['draft'] for release in self.dst_releases.values()))
+        self.assertFalse(any(ref.startswith(TARGET_IMAGE + ':') and
+                             ref.endswith(('-amd64', '-arm64')) for ref in self.manifests))
+
+    def test_both_existing_latest_anonymous_denials_stop_before_writes(self):
+        self.sync()
+        self.http_writes.clear()
+        self.oci_writes.clear()
+        for repository in (SOURCE_IMAGE, TARGET_IMAGE):
+            reference = repository + ':latest'
+            with self.subTest(repository=repository), self.deny_anonymous_manifest(reference):
+                with self.assertRaisesRegex(RuntimeError, 'OCI latest 写入前预检') as raised:
+                    self.sync()
+            self.assertIn(reference, str(raised.exception))
+            self.assertEqual((self.http_writes, self.oci_writes), ([], []))
+
+    def test_new_latest_anonymous_denial_reports_completed_alias_stage(self):
+        reference = TARGET_IMAGE + ':latest'
+        with self.deny_anonymous_manifest(reference):
+            with self.assertRaisesRegex(RuntimeError, 'OCI latest 已指向目标摘要且认证验收通过') as raised:
+                self.sync()
+        self.assertIn(reference, str(raised.exception))
+        self.assertIn(reference, self.oci_writes)
+        self.assertNotIn('两端 OCI latest 已验收', self.output)
 
     def test_source_anonymous_failure_has_zero_target_writes(self):
         with patch.dict(self.scope, verify_anonymous_image=Mock(side_effect=RuntimeError('anonymous denied'))):
@@ -782,8 +937,9 @@ class IsolationTests(unittest.TestCase):
                 self.assertNotIn('GITHUB_TOKEN', environment)
                 raise RuntimeError('fixture child digest failure')
             with patch.object(module, 'verify_image', side_effect=verify):
-                with self.assertRaisesRegex(RuntimeError, 'child digest failure'):
+                with self.assertRaisesRegex(RuntimeError, '匿名镜像验收.*fixture:version') as raised:
                     module.verify_anonymous_image('fixture:version', {}, str(private))
+            self.assertEqual(str(raised.exception.__cause__), 'fixture child digest failure')
             self.assertIs(module.run, old_run)
             self.assertEqual(list(root.iterdir()), [private])
 

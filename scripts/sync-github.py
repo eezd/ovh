@@ -351,11 +351,24 @@ def verify_image(ref, image, authfile, *, allow_missing=False):
         repository = ref.rsplit('@', 1)[0] if '@' in ref else ref.rsplit(':', 1)[0]
         child = read_manifest(repository + '@' + expected, authfile)
         require('sha256:' + hashlib.sha256(child).hexdigest() == expected, 'OCI 子清单摘要冲突：' + platform)
+    if ref == image.get('ref') and 'tags' in image:
+        version = ref.rsplit(':', 1)[1]
+        expected_tags = {version: image['digest'], **{
+            version + '-' + arch: image['platforms']['linux/' + arch] for arch in ('amd64', 'arm64')
+        }}
+        require(image['tags'] == expected_tags, '可读架构标签记录不符合固定发布契约')
+        for tag, expected in expected_tags.items():
+            if tag == version:  # 主版本已在上面验证，不重复读取。
+                continue
+            reference = repository + ':' + tag
+            raw_tag = read_manifest(reference, authfile)
+            require('sha256:' + hashlib.sha256(raw_tag).hexdigest() == expected,
+                    '可读架构标签摘要冲突：' + reference)
     return True
 
 
-def verify_anonymous_image(ref, image, authfile):
-    """使用独立 HOME 和空 authfile，连同两个子清单一起验收。"""
+def verify_anonymous_image(ref, image, authfile, *, phase='匿名镜像验收'):
+    """使用独立 HOME 和空 authfile，连同两个子清单及适用标签一起验收。"""
     global run
     with tempfile.TemporaryDirectory(dir=Path(authfile).parent, prefix='anonymous-') as temporary:
         runtime = Runtime(Path(temporary))
@@ -364,6 +377,14 @@ def verify_anonymous_image(ref, image, authfile):
         try:
             run = runtime.run
             return verify_image(ref, image, str(runtime.authfile))
+        except RuntimeError as error:
+            message = f'{phase}：匿名验收失败，公开分发待验收；镜像 {ref}'
+            if ref.startswith(f'ghcr.io/{GITHUB_OWNER.lower()}/{GITHUB_REPO.lower()}:'):
+                page = f'https://github.com/users/{GITHUB_OWNER}/packages/container/package/{GITHUB_REPO}'
+                message += (f'；目标包 {page}；若确认首次创建或整包重建的包为 private，须在获授权后通过 '
+                            'Package settings → Danger Zone → Change visibility → Public 设置公开，'
+                            '再手动重跑补缺；否则核查权限、网络或摘要冲突，不删除重建包')
+            raise RuntimeError(message) from error
         finally:
             run = previous
 
@@ -425,10 +446,10 @@ class Version:
         self.source_image = FORGEJO_IMAGE + '@' + self.image['digest']
         self.target_image = f'ghcr.io/{GITHUB_OWNER.lower()}/{GITHUB_REPO.lower()}:{tag}'
         verify_image(self.image['ref'], self.image, self.authfile)
-        verify_anonymous_image(self.image['ref'], self.image, self.authfile)
+        verify_anonymous_image(self.image['ref'], self.image, self.authfile, phase='Forgejo 来源写入前预检')
         self.image_exists = verify_image(self.target_image, self.image, self.authfile, allow_missing=True)
         if self.image_exists:
-            verify_anonymous_image(self.target_image, self.image, self.authfile)
+            verify_anonymous_image(self.target_image, self.image, self.authfile, phase='GHCR 已有版本写入前预检')
         self.missing = set(self.hashes)
         if self.target is not None:
             self.check_release(self.target)
@@ -467,7 +488,8 @@ class Version:
                  'docker://' + self.source_image, 'docker://' + self.target_image], '复制 GHCR 镜像')
             verify_image(self.target_image, self.image, self.authfile)
             print(f'{self.tag}：已验证 GHCR 多架构镜像', flush=True)
-        verify_anonymous_image(self.target_image, self.image, self.authfile)
+        verify_anonymous_image(self.target_image, self.image, self.authfile,
+                               phase='GHCR 版本镜像已存在且认证验收通过，GitHub 草稿转正式前')
         if release['draft']:
             published = target.json(self.target_path, '发布 GitHub 草稿', method='PATCH',
                                     payload={'draft': False, 'make_latest': 'false'})
@@ -502,7 +524,7 @@ def check_latest(versions, latest, authfile):
                            if version.source_branch == 'main' and version.image['digest'] == value), None)
             require(record is not None, '现有 latest 不是已验收的 main 镜像')
             verify_image(repository + ':latest', record.image, authfile)
-            verify_anonymous_image(repository + ':latest', record.image, authfile)
+            verify_anonymous_image(repository + ':latest', record.image, authfile, phase='OCI latest 写入前预检')
 
 
 def promote_latest(latest, authfile):
@@ -517,7 +539,8 @@ def promote_latest(latest, authfile):
             run(['skopeo', 'copy', mode, '--preserve-digests', '--authfile', authfile,
                  'docker://' + source, 'docker://' + reference], '更新 OCI latest')
         verify_image(reference, latest.image, authfile)
-        verify_anonymous_image(reference, latest.image, authfile)
+        verify_anonymous_image(reference, latest.image, authfile,
+                               phase='OCI latest 已指向目标摘要且认证验收通过')
     print(f'两端 OCI latest 已验收：{latest.tag}', flush=True)
 
 

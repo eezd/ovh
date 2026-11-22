@@ -16,6 +16,7 @@
 - 用户以现有本地代码为起点，不再拉取原上游。Forgejo 唯一 origin：`https://git.134333.xyz/eezd/ovh.git`，仓库已创建并读回确认公开；切换 origin 时保留了本地 HEAD/heads/tags/工作区，只清理原 origin 的过时远端跟踪引用。
 - 本地不添加 GitHub remote/helper；Forgejo 网页交付独立 `Manual GitHub sync (OVH)` 入口，不随发布自动运行。目标沿用原 origin 的 `eezd/ovh`、GHCR `ghcr.io/eezd/ovh`，预期公开、默认 main/dev 及可达 TAG；这些是待执行配置，真实目标设置、公开历史范围与权限须在同步前确认，不操作其他项目。
 - 本地 main 以 `025ac9629db0f50dae3133175fa8b6107564ecb3` 为实施起点；用户已授权提交/推送、发布 Secret 和真实发布。`a92bcf95` 实现交付，`758dfffa` 修路由生成顺序，`94c1de4e` 修 Go 末尾空行，`559ff473c5be6ac05ec9ffba1325b5ca9ec184a8` 修容器测试的宿主依赖。首版 `20261122-559ff473` 已由网页任务 #4 / API run 51 成功发布并独立验收；前三次候选失败已定位修复，没有跳过检查。`RELEASE_TOKEN` 已设置；`MIRROR_TOKEN` 未配置，GitHub/GHCR 未写入。没有部署、迁移或修改共享 Runner。
+- 本轮同步验收、测试与文档修复已完成本地验证；用户随后授权将这四个文件提交并推送至 Forgejo `main`，不包含配置 Secret、触发发布/真实同步或改变可见性。修复基于 `d88cb547d71ae7b7725c57e593806d45627cd8b4`；正式发布源仍为 `559ff473…`，不能把控制代码推送等同于新版本或同步已验收。
 - 正式版本使用所选提交 committer UTC 日期与 SHA 前 8 位：`YYYYMMDD-xxxxxxxx`，不是实际点击发布时间。根 `VERSION` 为遗留文件，不再参与新发布；本地构建默认 `dev`。
 
 ## 当前本地实现
@@ -24,7 +25,7 @@
 - `scripts/resolve-release.py` 冻结远端 SHA、分支头、控制 SHA 与 run 身份；`manual-release.py` 管理来源验证、构建、草稿、严格恢复、验收及完成标记；`release.py` 提供包/API 契约；`release-transport.py` 隔离本次 Git/Registry 认证、检查 OCI 原始字节摘要与 main 祖先 latest。
 - `scripts/release-candidate.py`、`build-candidate.py`、`ci-check.sh` 和 `deploy/Dockerfile.release-candidate` 在无 Secret/宿主挂载/socket/共享 PID 的非 root 独立容器检查固定候选并构建六平台。
 - 产物：Linux/macOS/Windows × amd64/arm64 六归档包 + 六裸二进制；`SHA256SUMS` 严格校验六归档、`checksums.txt` 校验六裸二进制，`build.json.packages` 为六归档。保留裸二进制是为了不扩大现有自更新的解包、替换与回滚安全契约。Forgejo 附件 API 直接读取完整数组，拒绝重复名/ID，不对忽略分页的接口循环翻页。
-- `scripts/sync-github.py`：核对可信控制 SHA、本次 run/attempt、两端 owner/权限/目标可见性和 GitHub Actions 关闭后，临时 bare Git 普通快进同步已存在的 main/dev 与可达 TAG。只复制可信完成版本的六归档、SHA256SUMS、build.json 和原始标题/正文；OCI 双架构原摘要复制，不重建、不外推内部完成标记及自更新专用附件。两端以认证和独立 HOME/空 authfile 匿名验顶层与双子清单，失败不发布草稿或推进 latest；重跑核对补缺，冲突停止，不强推/删除历史。
+- `scripts/sync-github.py`：核对可信控制 SHA、本次 run/attempt、两端 owner/权限/目标可见性和 GitHub Actions 关闭后，临时 bare Git 普通快进同步已存在的 main/dev 与可达 TAG。只复制可信完成版本的六归档、SHA256SUMS、build.json 和原始标题/正文；OCI 双架构原摘要复制，不重建、不外推内部完成标记及自更新专用附件。两端以认证和独立 HOME/空 authfile 匿名验顶层与双子清单；新完成记录若声明 `image.tags`，同步会校验三标签映射并以两种身份读回来源可读架构标签，旧记录无 tags 时兼容且零回补，GHCR 不额外复制架构标签。匿名失败保留异常链并给出阶段、镜像引用和条件性的授权 Public 网页提示，不回显传输原文；版本失败不发布草稿或推进 latest，latest 写后失败则明确别名已写入、不自动回滚。重跑核对补缺，冲突停止，不强推/删除历史。
 - `deploy/Dockerfile.release` 仅组装预编译 Linux 双架构镜像，复用根 Dockerfile 的 entrypoint 与数据环境语义；先发布 `<版本>-amd64`、`<版本>-arm64`，再以 `--multi-arch=index-only --preserve-digests` 发布 Forgejo 主版本索引及 latest，GHCR 仍为 `--all`。新 `build.json.image.tags` 记录三标签摘要；三标签预检/读回验证，恢复能识别仅有子标签的中断，替代构建成功且稳定身份复查后只删已证明归属的现存标签。旧完成记录零覆盖且不回补标签。版本镜像不可覆盖，latest 仅按 main 祖先推进，完成标记最后写读回，不全局 prune。
 - Go 更新默认源改 Forgejo `/api/v1/repos/eezd/ovh/releases/latest`，保留 OVH_UPDATE_API 覆盖；日期SHA比较支持旧 semver 迁移、拒绝旧日期，同日不同 SHA 由更新源选目标而非哈希排序。
 - Compose 镜像改 `git.134333.xyz/eezd/ovh:latest`，未改卷、端口、密钥或运行配置。根 Dockerfile 以 VERSION 构建参数默认 dev；旧本地 GitHub 两工作流移除，未据此假定旧远端任务已停止。
@@ -32,8 +33,8 @@
 
 ## 实际验证
 
-- `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -q`：95 项通过，临时 Git、合成 Token、模拟 API/Registry。新增干净检出先构建生成路由再独立类型检查的回归；覆盖可读架构标签先上传/三摘要验收、部分子标签恢复、陌生或变化标签拒删、旧 schema4/5 无架构标签零写复用，以及候选隔离、冻结来源、草稿/完成/恢复、两手动工作流共享并发/Secret 隔离、同步引用冲突/补缺、Actions 关闭门禁、控制 SHA、认证及独立匿名 OCI/双子清单、main 祖先 latest、六归档 SUMS 和完整附件列表契约；输出中的 Published 是模拟日志，不是真实发布。
-- `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s /root/.pi/agent/skills/git-init/tests -q`：70 项模板测试通过（本轮重跑当前 Skill）；不是项目真实发布证据。
+- `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -q`：本轮 104 项通过（11.618 秒），临时 Git、合成 Token、模拟 API/Registry。新增同步标签缺失/错配/匿名拒绝零目标写入、无 tags 旧记录零回补、两架构子清单匿名拒绝、阶段/ref/包页/Public 提示与异常链、失败日志不含合成 Token、上传后保草稿/重跑原件不覆盖、两端 latest 匿名失败及写后阶段回归。保留干净检出先生成路由、发布三标签顺序/恢复归属、候选隔离、两手动入口/Secret 隔离、原件/冲突/补缺和 main 祖先 latest 等既有覆盖。输出中的 Published 是模拟日志，不是真实发布。
+- `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s /root/.pi/agent/skills/git-init/tests -q`：本轮当前 Skill 86 项模板测试通过（11.729 秒）；不是项目真实发布证据。
 - `sh -n scripts/ci-check.sh`、Python AST、实际 YAML 手动触发/输入检查、新文件空白检查、`git diff --check` 通过；五个改动 Go 文件已 gofmt，复查无格式输出。无参考项目品牌/模板占位残留。
 - 临时复制实际 version.go 的纯标准库比较函数及 version_test.go，关闭网络/模块后 `go test -race -v <临时 version.go> <临时 version_test.go>`：11 子用例通过；这不是完整 handlers/updater 集成验证。
 - 历史本机离线全测因缺 Gin、go-ovh、sqlx 等缓存失败，报 `module lookup disabled by GOPROXY=off`，当时未下载依赖；随后已由隔离 Actions 候选补齐依赖并通过下列全套检查，不把 Actions 结果冒充本机通过。
@@ -48,7 +49,7 @@
 
 1. Forgejo 首版已完成，发布源为固定 `559ff473c5be6ac05ec9ffba1325b5ca9ec184a8`。仅有 main，不自动创建 dev、改历史或触发额外版本；后续记忆提交不会自动构建。业务部署及共享 Runner 修改仍不在授权内。
 2. 实际 Linux amd64 调度、Docker/Buildx、ARM64 镜像组装及构建工具网络已验证；未修改共享配置。正常完成与清理已实测，静态 `ovh-delivery` 的真实 A/B 排队、取消 A 后 B 自动恢复尚未专项实测，不能用回归测试或正常成功替代。
-3. GitHub 只读复核仍为 `eezd/ovh` 公开、main、eezd 有 push 权限，但 Actions 开启；必须由用户关闭本库 Actions 或另行明确授权仅关闭该库后再配置 `MIRROR_TOKEN`、触发独立同步。当前没有 GitHub/GHCR 写入；GHCR 包读取 404，不能区分未创建或权限不足。首次私有时需用户网页公开后补缺，不自动修改可见性。
+3. 2026-11-22 只读审计确认 GitHub `eezd/ovh` 公开、main、eezd 有 push 权限，Actions 已关闭（`enabled:false`，非本助手修改），此前开启的阻塞已解除。Forgejo 仅有 `RELEASE_TOKEN`，`MIRROR_TOKEN` 未配置；真实 GitHub/GHCR 同步未执行，后续 Secret/同步须重新明确授权。GHCR 认证包查询 404、匿名 pull token 403，不能确定不存在/私有/权限不足，更不能认定已公开。`MIRROR_TOKEN` 须为适用的 classic PAT；GHCR 首次创建默认 private，整包删除重建重新确认，获授权后通过当前包网页设置 Public 并独立匿名验收，不伪造 REST 可见性接口、不删除重建来绕过。操作步骤见 `docs/RELEASING.md`。
 4. 本次原生/容器运行仅 Linux amd64；其余平台交叉编译或镜像组装，不伪造运行结果。首次正式正文为 init；既有已完成版本及产物不能覆盖。
 5. Forgejo Release latest API 与 OCI latest 的选择机制不同；发布 dev/历史版本须核对应用自动更新目标。本次不增加自定义更新目录。
 6. 备份/恢复、真实业务部署、旧 GitHub 在途工作流及独立 GitHub/GHCR 同步仍待验收。不读取运行 .env/数据库或复用真实 Telegram；本地可达历史仅见根 .gitattributes，无 LFS 声明/指针，当前同步 USE_LFS=false。
