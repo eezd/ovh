@@ -19,6 +19,29 @@ class CandidateTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.dict(os.environ, {'CI_RUN_ID': '123', 'CI_RUN_ATTEMPT': '2'}).start()
 
+    def test_clean_checkout_generates_routes_before_standalone_typecheck(self):
+        script = (Path(__file__).parents[1]/'ci-check.sh').read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'web/src').mkdir(parents=True)
+            (root/'server').mkdir()
+            tools = root/'bin'; tools.mkdir()
+            commands = {
+                'npm': '#!/bin/sh\n[ "$*" != "run build" ] || touch src/routeTree.gen.ts\n',
+                'npx': '#!/bin/sh\ntest -f src/routeTree.gen.ts\n',
+                'go': '#!/bin/sh\nexit 0\n',
+                'gofmt': '#!/bin/sh\nexit 0\n',
+            }
+            for name, content in commands.items():
+                executable = tools/name
+                executable.write_text(content)
+                executable.chmod(0o700)
+            result = subprocess.run(['sh', '-c', script.replace('/work/', directory+'/')],
+                                    env={'PATH': str(tools)+':'+os.defpath, 'HOME': directory},
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((root/'web/src/routeTree.gen.ts').is_file())
+
     def test_invalid_identity_cannot_select_any_docker_resources(self):
         for bad in ('', '0', '-1', '1;echo bad', '../other'):
             with self.subTest(bad=bad), patch.dict(os.environ, {'CI_RUN_ATTEMPT': bad}), \

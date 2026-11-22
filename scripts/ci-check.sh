@@ -4,8 +4,9 @@ set -eu
 cd /work/web
 npm ci
 npm test
-npx tsc -b --noEmit
+# Vite generates the ignored route tree required by TypeScript in a clean checkout.
 npm run build
+npx tsc -b --noEmit
 cd /work/server
 unformatted="$(gofmt -l .)"
 if [ -n "$unformatted" ]; then
