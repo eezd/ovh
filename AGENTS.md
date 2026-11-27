@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | `server/main.go` | 启动、配置装载、状态初始化、Gin 路由、后台任务、关闭流程 | 启动会写入数据、初始化密钥、执行数据库迁移，并可能连接外部系统 |
 | `server/internal/app/`、`server/internal/types/` | 聚合运行状态、任务与配置类型 | 与持久化和前端契约协同修改 |
-| `server/internal/handlers/`、`server/internal/auth/` | HTTP 处理、API / 设备令牌鉴权、请求限制 | 路由以 `server/main.go` 为准 |
+| `server/internal/handlers/`、`server/internal/auth/` | HTTP 处理、用户名密码登录 / 会话及设备令牌鉴权、请求限制 | 路由以 `server/main.go` 为准；旧 `X-API-Key` 不再作为业务鉴权 |
 | `server/internal/ovh/`、`server/internal/catalog/`、`server/internal/price/` | OVH 客户端、目录、库存与询价 | 涉及账户地区、代理和外部接口 |
 | `server/internal/purchase/`、`server/internal/monitor/`、`server/internal/vps/` | 抢购、补货监控和 VPS 工作流 | VPS 购买与独服 / Eco 预装链路需区分 |
 | `server/internal/db/`、`server/internal/config/`、`server/internal/storage/`、`server/internal/secret/` | SQLite、全局配置、文件路径、凭据加密 | `server/internal/db/schema.sql` 与 `server/internal/db/db.go` 共同参与建库和增量迁移 |
@@ -38,10 +38,11 @@
   - 后端先由进程环境变量 `OVH_ENV_FILE` 决定配置文件，未指定时为启动工作目录下的 `.env`；使用 `godotenv.Load`，通常已有进程变量优先。`server/main.go` 会先清除指定变量的空值，具体名单以代码为准，不推断为所有空变量通用规则。
   - `server/.env.example` 是后端样例；根目录 `.env.example` 用于 Compose 插值，两者用途不同。业务设置由 `server/internal/config/config.go` 从 SQLite 装载，不应假定所有设置都可用环境变量覆盖。
   - Docker 指定 `DATA_DIR=/data`、`OVH_ENV_FILE=/data/.env`；Compose 将宿主 `./data` 挂载到 `/data`。根目录 Compose `.env` 与卷内 `/data/.env` 不是同一个文件。
+  - 登录凭据由 SQLite `kv` 中的 `auth-admin`（bcrypt 密码哈希）与 `auth-sessions`（会话令牌哈希）保存，浏览器携带 `X-Auth-Token`。`API_SECRET_KEY` / 数据目录 `.api-secret` 仅用于首次创建账号；不输出初始化密钥。`ADMIN_USERNAME` / `ADMIN_PASSWORD` 可首次创建管理员，`ADMIN_PASSWORD_RESET=1` 会重置密码并使全部会话失效，不得擅自设置。`ENABLE_AUTH=false` 或旧 `ENABLE_API_KEY_AUTH=false` 会关闭登录校验，不用于真实环境排障。
   - 前端配置通过 Vite `loadEnv` 读取；`VITE_API_PROXY_TARGET` 可覆盖开发代理目标，默认指向 `http://localhost:19998`。
 - **已有文档**：`README.md`、`README.en.md`、`server/README.md`、`docs/PERFORMANCE.md`、`docs/SNIPING-REDESIGN.md`、`docs/RELEASING.md`。设计记录不是当前实现或授权的替代品。`server/README.md` 中旧鉴权变量、环境凭据及目录描述与当前实现存在差异，须核对源码及配置样例，不能照抄执行。
 - **外部依赖**：OVH 各地区 API；按配置启用的 Telegram Bot API 与自定义 Webhook；Forgejo Releases 自更新及 Registry 镜像分发；依赖安装需要 Go / npm 模块源，Actions 需要公共 checkout Action、容器和工具源。实际网络、代理、账户权限及服务可用性：待核实。
-- **托管与发布边界**：唯一 `origin` 为 `https://git.134333.xyz/eezd/ovh.git`，公开仓库；不再拉取原上游，本地不添加 GitHub remote/helper。Forgejo 侧通过独立手动 `sync-github.yml` 分发至原 GitHub 目标 `eezd/ovh` 与 GHCR；不随发布自动同步。两入口仅网页手动、控制树固定可信 main SHA，共享静态并发 `ovh-delivery` 且不取消运行。同步前必须核实目标可见性、main/dev 及可达 TAG 的公开范围、权限与 GitHub Actions 关闭状态；真实同步未验收。提交、推送、配置 Secret、正式发布、同步与部署分别授权。
+- **托管与发布边界**：唯一 `origin` 为 `https://git.134333.xyz/eezd/ovh.git`，公开仓库；用户明确要求时可从 `https://github.com/gokele/ovh` 临时 fetch 指定分支并合并，不添加长期 GitHub remote/helper，不自动同步上游。Forgejo 侧通过独立手动 `sync-github.yml` 分发至原 GitHub 目标 `eezd/ovh` 与 GHCR；不随发布自动同步。两入口仅网页手动、控制树固定可信 main SHA，共享静态并发 `ovh-delivery` 且不取消运行。同步前必须核实目标可见性、main/dev 及可达 TAG 的公开范围、权限与 GitHub Actions 关闭状态；已验收记录见 `MEMORY.md`，不能替代后续操作前检查。提交、推送、配置 Secret、正式发布、同步与部署分别授权。
 
 ## 开发与验证
 
@@ -75,7 +76,7 @@
 ### 数据与敏感信息
 
 - **持久化数据及不可清理目录**：后端默认以启动工作目录为基准使用 `data/`，数据库为 `<DATA_DIR>/sniper.db`，默认缓存 / 日志为其下 `cache/` / `logs/`；可分别用 `DATA_DIR` / `CACHE_DIR` / `LOGS_DIR` 覆盖。Compose 默认宿主 `./data` 对应容器 `/data`。这些是代码 / 配置路径，不代表当前存在或正在使用；实际数据位置待核实。不得清理数据库及其 WAL / SHM、密钥、任务与订单历史。
-- **敏感配置与凭据位置**：运行 `.env`、`OVH_DB_KEY`、数据目录下兼容旧版的 `.dbkey`、随机访问密钥文件 `.api-secret`；SQLite 的账户凭据和 Telegram Token 为敏感字段，当前实现使用 AES-GCM 加密。未设置访问密钥时，`server/main.go` 调用解析逻辑生成或读取数据目录密钥；`server/.env.example` 仍含弱示例值，不能原样用于真实环境。不得在日志、回答、提交或测试输出中泄露秘密。
+- **敏感配置与凭据位置**：运行 `.env`、`OVH_DB_KEY`、兼容旧版的 `.dbkey`、初始化密钥 `.api-secret`、`ADMIN_PASSWORD` 及会话令牌；SQLite 中 OVH 账户凭据和 Telegram Token 使用 AES-GCM 加密，登录密码使用 bcrypt、会话仅存哈希，两者不要混淆。未设置初始化密钥时生成或读取数据目录 `.api-secret`，只提示文件位置，不在日志输出秘密。样例值不可原样用于真实环境。不得在日志、回答、提交或测试输出中泄露秘密。
 - **数据访问限制**：优先读源码、样例和 schema，不为排查任意读取真实数据库、运行 `.env` 或完整日志。日志、订单、服务名、IP、设备令牌及通知配置也可能敏感。保持 `.gitignore` 对环境文件、数据库、日志与运行数据的保护，不把忽略规则等同于充分脱敏。
 - **备份与恢复要求**：数据库与原加密密钥必须配套；密钥可能由环境 / 外部秘密管理提供，也可能在运行 `.env` 或旧 `.dbkey` 中，备份前须核实真实来源。数据库使用 WAL，不能将随手复制单个运行中数据库文件视为一致性备份。实际备份策略、保留周期、恢复步骤及恢复演练：待核实；不得将“存在备份配置”视为“已验证可恢复”。
 - 未经明确授权，不删除、重置、覆盖、迁移或批量修改现有数据。

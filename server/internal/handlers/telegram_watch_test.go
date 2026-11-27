@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ovh-buy/server/internal/app"
 	"github.com/ovh-buy/server/internal/config"
@@ -17,6 +19,19 @@ import (
 	"github.com/ovh-buy/server/internal/types"
 )
 
+type watchTestLogHandler struct {
+	slog.Handler
+	stopped chan struct{}
+}
+
+func (h watchTestLogHandler) Handle(ctx context.Context, record slog.Record) error {
+	err := h.Handler.Handle(ctx, record)
+	if record.Message == "[monitor] 监控循环已停止" {
+		h.stopped <- struct{}{}
+	}
+	return err
+}
+
 func newWatchTestMonitor(t *testing.T) (*app.State, *monitor.Monitor) {
 	t.Helper()
 	dir := t.TempDir()
@@ -25,11 +40,35 @@ func newWatchTestMonitor(t *testing.T) (*app.State, *monitor.Monitor) {
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { database.Close() })
-	lg := logger.New(filepath.Join(dir, "t.log"),
-		slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError})))
+	stopped := make(chan struct{}, 100)
+	lg := logger.New(filepath.Join(dir, "t.log"), slog.New(watchTestLogHandler{
+		Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelInfo}),
+		stopped: stopped,
+	}))
 	_ = os.Stdout
 	st := app.NewState(storage.Paths{DataDir: dir}, config.New(database), lg, database)
-	return st, monitor.New(st)
+	mon := monitor.New(st)
+	// /watch 会启动异步循环。先等所有循环退出,再关闭数据库和删除临时目录,
+	// 否则循环最后的日志刷盘可能与 TempDir 清理并发创建文件。
+	t.Cleanup(func() {
+		mon.Stop()
+		started := 0
+		for _, entry := range lg.Snapshot() {
+			if strings.HasPrefix(entry.Message, "服务器监控已启动 (") {
+				started++
+			}
+		}
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		for i := 0; i < started; i++ {
+			select {
+			case <-stopped:
+			case <-timer.C:
+				t.Fatalf("监控循环未退出: started=%d stopped=%d", started, i)
+			}
+		}
+	})
+	return st, mon
 }
 
 // /watch 是 TG 上唯一能挂「等补货」的入口 —— 参数解析错了,
